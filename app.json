@@ -51,18 +51,18 @@
       "output": "server",
       "favicon": "./assets/images/favicon.png"
     },
-    "plugins": [
-      "expo-router",
-      
-      [
-        "expo-location",
-        {
-          "locationWhenInUsePermission": "Zeriy Owner uses your location once, when you create your account, to set your shop's location."
-        }
-      ],
-      "expo-secure-store",
-      "expo-web-browser"
-    ],
+  "plugins": [
+  "expo-router",
+  [
+    "expo-location",
+    {
+      "locationWhenInUsePermission": "Zeriy Owner uses your location once, when you create your account, to set your shop's location."
+    }
+  ],
+  "expo-notifications",
+  "expo-secure-store",
+  "expo-web-browser"
+],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
