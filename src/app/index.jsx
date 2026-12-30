@@ -39,6 +39,8 @@ Notifications.setNotificationHandler({
   }),
 });
 
+const INITIAL_SOURCE = { uri: "https://owner.zeriy.com" }; // or https://owner.zeriy.com
+
 const WEBSITE_URL = "https://owner.zeriy.com";
 const MOBILE_LOGIN_URL = `${WEBSITE_URL}/mobile-login`;
 
@@ -90,6 +92,8 @@ const openExternal = async (rawUrl) => {
     );
   }
 };
+
+
 
 export default function HomeScreen() {
   const [showSplash, setShowSplash] = useState(true);
@@ -659,31 +663,20 @@ export default function HomeScreen() {
         style={styles.safeArea}
         edges={["top"]}
       >
-        <WebView
-          ref={webViewRef}
-          source={source}
-          style={styles.webview}
-          javaScriptEnabled={true}
-          domStorageEnabled={true}
-          sharedCookiesEnabled={true}
-          thirdPartyCookiesEnabled={true}
-          allowsBackForwardNavigationGestures={true}
-          setSupportMultipleWindows={false}
-          originWhitelist={["*"]}
-          mixedContentMode="never"
-          cacheEnabled={true}
-          onMessage={handleWebViewMessage}
-          onShouldStartLoadWithRequest={
-            handleShouldStartLoadWithRequest
-          }
-          onNavigationStateChange={
-            handleNavigationChange
-          }
-          onLoadEnd={handleLoadEnd}
-          onError={handleWebViewError}
-          onHttpError={handleHttpError}
-          geolocationEnabled={true}
-        />
+      <WebView
+  ref={webViewRef}
+  source={INITIAL_SOURCE}
+  javaScriptEnabled={true}
+  domStorageEnabled={true}
+  sharedCookiesEnabled={true}
+  thirdPartyCookiesEnabled={true}
+  cacheEnabled={true}
+  cacheMode="LOAD_DEFAULT"
+  androidLayerType="hardware"
+  setSupportMultipleWindows={false}
+  onRenderProcessGone={() => webViewRef.current?.reload()}
+  onContentProcessDidTerminate={() => webViewRef.current?.reload()}
+/>
       </SafeAreaView>
 
       {showSplash && (
