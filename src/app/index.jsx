@@ -1,3 +1,4 @@
+
 import * as Location from "expo-location";
 import React, {
   useState,
@@ -16,6 +17,7 @@ import {
   Animated,
   BackHandler,
   Alert,
+  Pressable,
 } from "react-native";
 
 import { WebView } from "react-native-webview";
@@ -39,11 +41,9 @@ Notifications.setNotificationHandler({
   }),
 });
 
-const INITIAL_SOURCE = { uri: "https://owner.zeriy.com" }; // or https://owner.zeriy.com
-
+// CONFIGURATION
 const WEBSITE_URL = "https://owner.zeriy.com";
 const MOBILE_LOGIN_URL = `${WEBSITE_URL}/mobile-login`;
-
 const AUTH_CALLBACK_URL = Linking.createURL("auth/callback");
 
 const PRIMARY_COLOR = "#6C3CE9";
@@ -64,14 +64,14 @@ const isMapsUrl = (url) =>
   !/\/maps\/embed/i.test(url);
 
 const intentToHttps = (url) => {
-  const m = url.match(/^intent:\/\/(.*?)#Intent;(.*)$/i);
+  const match = url.match(/^intent:\/\/(.*?)#Intent;(.*)$/i);
 
-  if (!m) return null;
+  if (!match) return null;
 
   const scheme =
-    (m[2].match(/scheme=([^;]+)/) || [])[1] || "https";
+    (match[2].match(/scheme=([^;]+)/) || [])[1] || "https";
 
-  return `${scheme}://${m[1]}`;
+  return `${scheme}://${match[1]}`;
 };
 
 const openExternal = async (rawUrl) => {
@@ -93,21 +93,22 @@ const openExternal = async (rawUrl) => {
   }
 };
 
-
-
 export default function HomeScreen() {
-  const [showSplash, setShowSplash] = useState(true);
-  const [canGoBack, setCanGoBack] = useState(false);
-  const [authLoading, setAuthLoading] = useState(false);
+  const routeParams = useLocalSearchParams();
 
   const [source, setSource] = useState({
     uri: WEBSITE_URL,
   });
 
-  const routeParams = useLocalSearchParams();
+  const [showSplash, setShowSplash] = useState(true);
+  const [canGoBack, setCanGoBack] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [pageLoading, setPageLoading] = useState(true);
+  const [pageError, setPageError] = useState(false);
+
+  const webViewRef = useRef(null);
 
   const fadeAnim = useRef(new Animated.Value(1)).current;
-  const webViewRef = useRef(null);
 
   const splashHidden = useRef(false);
   const splashTimer = useRef(null);
@@ -124,7 +125,7 @@ export default function HomeScreen() {
 
     Animated.timing(fadeAnim, {
       toValue: 0,
-      duration: 600,
+      duration: 500,
       useNativeDriver: true,
     }).start(({ finished }) => {
       if (finished) {
@@ -133,6 +134,15 @@ export default function HomeScreen() {
     });
   }, [fadeAnim]);
 
+  // PAGE RETRY
+  const retryPage = useCallback(() => {
+    setPageError(false);
+    setPageLoading(true);
+
+    webViewRef.current?.reload();
+  }, []);
+
+  // GOOGLE LOGIN SESSION EXCHANGE
   const performSessionExchange = useCallback((code) => {
     if (!code || processedCodes.has(code)) {
       return;
@@ -144,6 +154,7 @@ export default function HomeScreen() {
     exchangeNavigationSeen.current = false;
 
     setAuthLoading(true);
+    setPageError(false);
 
     const exchangeUrl =
       `${WEBSITE_URL}/api/mobile-auth/exchange?code=` +
@@ -172,6 +183,7 @@ export default function HomeScreen() {
     });
   }, []);
 
+  // HANDLE DEEP LINK PARAMETERS
   useEffect(() => {
     const code = routeParams?.code || routeParams?.auth_code;
 
@@ -180,6 +192,7 @@ export default function HomeScreen() {
     }
   }, [routeParams, performSessionExchange]);
 
+  // HANDLE INCOMING DEEP LINKS
   useEffect(() => {
     const handleUrlEvent = (event) => {
       if (!event?.url) return;
@@ -224,6 +237,7 @@ export default function HomeScreen() {
     return () => subscription.remove();
   }, [performSessionExchange]);
 
+  // GOOGLE LOGIN
   const handleGoogleLogin = useCallback(
     async (role = "owner") => {
       if (
@@ -239,9 +253,10 @@ export default function HomeScreen() {
       setAuthLoading(true);
 
       try {
-        const loginUrl = `${MOBILE_LOGIN_URL}?role=${encodeURIComponent(
-          normalizedRole
-        )}`;
+        const loginUrl =
+          `${MOBILE_LOGIN_URL}?role=${encodeURIComponent(
+            normalizedRole
+          )}`;
 
         const result = await WebBrowser.openAuthSessionAsync(
           loginUrl,
@@ -273,7 +288,16 @@ export default function HomeScreen() {
 
           if (code) {
             performSessionExchange(String(code));
+          } else {
+            setAuthLoading(false);
+
+            Alert.alert(
+              "Login failed",
+              "Authentication code was not received."
+            );
           }
+        } else {
+          setAuthLoading(false);
         }
       } catch (error) {
         console.error("Google login error:", error);
@@ -288,28 +312,28 @@ export default function HomeScreen() {
         }
       } finally {
         loginInProgress.current = false;
-
-        setTimeout(() => {
-          if (!exchangeInProgress.current) {
-            setAuthLoading(false);
-          }
-        }, 1500);
       }
     },
     [performSessionExchange]
   );
 
+  // SEND LOCATION TO WEBSITE
   const sendLocationResult = useCallback((payload) => {
-    webViewRef.current?.injectJavaScript(`
-      window.dispatchEvent(
-        new CustomEvent("zeriy:native-location", {
-          detail: ${JSON.stringify(payload)}
-        })
-      );
+    const javascript = `
+      (function() {
+        window.dispatchEvent(
+          new CustomEvent("zeriy:native-location", {
+            detail: ${JSON.stringify(payload)}
+          })
+        );
+      })();
       true;
-    `);
+    `;
+
+    webViewRef.current?.injectJavaScript(javascript);
   }, []);
 
+  // HANDLE WEBSITE MESSAGES
   const handleWebViewMessage = useCallback(
     async (event) => {
       const message = event.nativeEvent.data;
@@ -368,9 +392,7 @@ export default function HomeScreen() {
         return;
       }
 
-      if (
-        payload?.type !== "ZERIY_GET_CURRENT_LOCATION"
-      ) {
+      if (payload?.type !== "ZERIY_GET_CURRENT_LOCATION") {
         return;
       }
 
@@ -433,6 +455,7 @@ export default function HomeScreen() {
     [handleGoogleLogin, sendLocationResult]
   );
 
+  // CONTROL EXTERNAL NAVIGATION
   const handleShouldStartLoadWithRequest = useCallback(
     (request) => {
       const { url } = request;
@@ -446,9 +469,7 @@ export default function HomeScreen() {
       }
 
       if (!/^https?:\/\//i.test(url)) {
-        if (
-          /^(about:|data:|blob:|javascript:)/i.test(url)
-        ) {
+        if (/^(about:|data:|blob:|javascript:)/i.test(url)) {
           return true;
         }
 
@@ -471,6 +492,7 @@ export default function HomeScreen() {
         try {
           const parsedUrl = new URL(url);
           const roleParam = parsedUrl.searchParams.get("role");
+
           if (roleParam) {
             interceptedRole = normalizeRole(roleParam);
           }
@@ -485,6 +507,7 @@ export default function HomeScreen() {
     [handleGoogleLogin]
   );
 
+  // NAVIGATION STATE
   const handleNavigationChange = useCallback((navState) => {
     setCanGoBack(navState.canGoBack);
 
@@ -502,8 +525,7 @@ export default function HomeScreen() {
 
     if (
       exchangeInProgress.current &&
-      (exchangeNavigationSeen.current ||
-        !isExchangeUrl) &&
+      (exchangeNavigationSeen.current || !isExchangeUrl) &&
       url.startsWith(WEBSITE_URL) &&
       !isExchangeUrl
     ) {
@@ -519,19 +541,26 @@ export default function HomeScreen() {
     }
   }, []);
 
+  // PAGE LOADING COMPLETE
   const handleLoadEnd = useCallback(() => {
+    setPageLoading(false);
+
     if (splashTimer.current) {
       clearTimeout(splashTimer.current);
     }
 
     splashTimer.current = setTimeout(() => {
       hideSplash();
-    }, 1000);
+    }, 700);
   }, [hideSplash]);
 
+  // WEBVIEW ERROR
   const handleWebViewError = useCallback(
     (event) => {
       console.log("WebView error:", event.nativeEvent);
+
+      setPageLoading(false);
+      setPageError(true);
 
       hideSplash();
 
@@ -555,6 +584,7 @@ export default function HomeScreen() {
     [hideSplash]
   );
 
+  // HTTP ERROR
   const handleHttpError = useCallback((event) => {
     const { url, statusCode } = event.nativeEvent;
 
@@ -581,6 +611,7 @@ export default function HomeScreen() {
     }
   }, []);
 
+  // NOTIFICATION NAVIGATION
   useEffect(() => {
     const handleNotificationTap = (response) => {
       const data =
@@ -595,6 +626,9 @@ export default function HomeScreen() {
       ) {
         return;
       }
+
+      setPageError(false);
+      setPageLoading(true);
 
       setSource({
         uri: `${WEBSITE_URL}${notificationUrl}`,
@@ -619,9 +653,12 @@ export default function HomeScreen() {
     return () => subscription.remove();
   }, []);
 
+  // ANDROID BACK BUTTON
   useEffect(() => {
     const backAction = () => {
-      if (showSplash) return true;
+      if (showSplash || authLoading) {
+        return true;
+      }
 
       if (canGoBack && webViewRef.current) {
         webViewRef.current.goBack();
@@ -637,8 +674,9 @@ export default function HomeScreen() {
     );
 
     return () => handler.remove();
-  }, [canGoBack, showSplash]);
+  }, [canGoBack, showSplash, authLoading]);
 
+  // CLEANUP
   useEffect(() => {
     return () => {
       if (splashTimer.current) {
@@ -651,6 +689,7 @@ export default function HomeScreen() {
     };
   }, []);
 
+  // UI
   return (
     <View style={styles.container}>
       <StatusBar
@@ -663,22 +702,98 @@ export default function HomeScreen() {
         style={styles.safeArea}
         edges={["top"]}
       >
-      <WebView
-  ref={webViewRef}
-  source={INITIAL_SOURCE}
-  javaScriptEnabled={true}
-  domStorageEnabled={true}
-  sharedCookiesEnabled={true}
-  thirdPartyCookiesEnabled={true}
-  cacheEnabled={true}
-  cacheMode="LOAD_DEFAULT"
-  androidLayerType="hardware"
-  setSupportMultipleWindows={false}
-  onRenderProcessGone={() => webViewRef.current?.reload()}
-  onContentProcessDidTerminate={() => webViewRef.current?.reload()}
-/>
+        <WebView
+          ref={webViewRef}
+          source={source}
+          style={styles.webview}
+
+          javaScriptEnabled={true}
+          domStorageEnabled={true}
+          sharedCookiesEnabled={true}
+          thirdPartyCookiesEnabled={true}
+
+          cacheEnabled={true}
+          cacheMode="LOAD_DEFAULT"
+
+          androidLayerType="hardware"
+          mixedContentMode="never"
+
+          originWhitelist={["http://*", "https://*"]}
+          setSupportMultipleWindows={false}
+
+          startInLoadingState={false}
+          javaScriptCanOpenWindowsAutomatically={true}
+
+          onMessage={handleWebViewMessage}
+
+          onShouldStartLoadWithRequest={
+            handleShouldStartLoadWithRequest
+          }
+
+          onNavigationStateChange={
+            handleNavigationChange
+          }
+
+          onLoadStart={() => {
+            setPageLoading(true);
+            setPageError(false);
+          }}
+
+          onLoadEnd={handleLoadEnd}
+
+          onError={handleWebViewError}
+          onHttpError={handleHttpError}
+
+          onRenderProcessGone={() => {
+            console.log("WebView process gone");
+            webViewRef.current?.reload();
+          }}
+
+          onContentProcessDidTerminate={() => {
+            console.log("WebView content process terminated");
+            webViewRef.current?.reload();
+          }}
+        />
+
+        {/* PAGE ERROR */}
+        {pageError && !showSplash && (
+          <View style={styles.errorContainer}>
+            <Text style={styles.errorTitle}>
+              Unable to load Zeriy
+            </Text>
+
+            <Text style={styles.errorMessage}>
+              Please check your internet connection and try again.
+            </Text>
+
+            <Pressable
+              style={styles.retryButton}
+              onPress={retryPage}
+            >
+              <Text style={styles.retryText}>
+                Try Again
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
       </SafeAreaView>
 
+      {/* AUTH LOADING */}
+      {authLoading && !showSplash && (
+        <View style={styles.authLoading}>
+          <ActivityIndicator
+            size="large"
+            color={PRIMARY_COLOR}
+          />
+
+          <Text style={styles.loadingText}>
+            Signing you in...
+          </Text>
+        </View>
+      )}
+
+      {/* INITIAL SPLASH */}
       {showSplash && (
         <Animated.View
           style={[
@@ -693,7 +808,7 @@ export default function HomeScreen() {
           />
 
           <Text style={styles.tagline}>
-            Made Simple Much Faster
+            Made Simpler & Much Faster
           </Text>
 
           <ActivityIndicator
@@ -753,5 +868,60 @@ const styles = StyleSheet.create({
 
   splashLoader: {
     marginTop: 25,
+  },
+
+  authLoading: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(255,255,255,0.94)",
+    justifyContent: "center",
+    alignItems: "center",
+    zIndex: 100,
+  },
+
+  loadingText: {
+    marginTop: 15,
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#333333",
+  },
+
+  errorContainer: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "#FFFFFF",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 25,
+  },
+
+  errorTitle: {
+    fontSize: 21,
+    fontWeight: "700",
+    color: "#171717",
+    marginBottom: 10,
+  },
+
+  errorMessage: {
+    fontSize: 14,
+    color: "#666666",
+    textAlign: "center",
+    lineHeight: 22,
+    marginBottom: 25,
+  },
+
+  retryButton: {
+    backgroundColor: PRIMARY_COLOR,
+    paddingHorizontal: 35,
+    paddingVertical: 13,
+    borderRadius: 10,
+  },
+
+  retryText: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "700",
   },
 });
